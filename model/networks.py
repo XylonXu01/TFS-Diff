@@ -80,34 +80,48 @@ def init_weights(net, init_type='kaiming', scale=1, std=0.02):
 
 
 # Generator
-def define_G(opt):
+def define_G(opt, state=None):
     model_opt = opt['model']
     if model_opt['which_model_G'] == 'ddpm':
         from .ddpm_modules import diffusion, unet
+        unet_kwargs = {}
+        loss_kwargs = {'loss_type': 'l1'}
+        diffusion_cls = diffusion.GaussianDiffusion
     elif model_opt['which_model_G'] == 'sr3':
         from .sr3_modules import diffusion, unet
-    if ('norm_groups' not in model_opt['unet']) or model_opt['unet']['norm_groups'] is None:
-        model_opt['unet']['norm_groups']=32
+        from .sr3_modules.fusion import FusionDiffusion
+        if state is None:
+            fusion = (model_opt['unet']['in_channel'] == 12
+                      and model_opt['diffusion']['conditional'])
+        else:
+            fusion = 'tmfa.weights.2.weight' in state
+        unet_kwargs = {'fusion': fusion}
+        loss_kwargs = {'psf_weights': model_opt.get('psf_weights')}
+        diffusion_cls = FusionDiffusion if fusion else diffusion.GaussianDiffusion
+    else:
+        raise ValueError("Unsupported generator")
+
     model = unet.UNet(
         in_channel=model_opt['unet']['in_channel'],
         out_channel=model_opt['unet']['out_channel'],
-        norm_groups=model_opt['unet']['norm_groups'],
+        norm_groups=model_opt['unet'].get('norm_groups') or 32,
         inner_channel=model_opt['unet']['inner_channel'],
         channel_mults=model_opt['unet']['channel_multiplier'],
         attn_res=model_opt['unet']['attn_res'],
         res_blocks=model_opt['unet']['res_blocks'],
         dropout=model_opt['unet']['dropout'],
-        image_size=model_opt['diffusion']['image_size']
+        image_size=model_opt['diffusion']['image_size'],
+        **unet_kwargs,
     )
-    netG = diffusion.GaussianDiffusion(
+    netG = diffusion_cls(
         model,
         image_size=model_opt['diffusion']['image_size'],
         channels=model_opt['diffusion']['channels'],
-        loss_type='l1',    # L1 or L2
         conditional=model_opt['diffusion']['conditional'],
-        schedule_opt=model_opt['beta_schedule']['train']
+        schedule_opt=model_opt['beta_schedule']['train'],
+        **loss_kwargs,
     )
-    if opt['phase'] == 'train':
+    if opt['phase'] == 'train' and state is None:
         # init_weights(netG, init_type='kaiming', scale=0.1)
         init_weights(netG, init_type='orthogonal')
     if opt['gpu_ids'] and opt['distributed']:

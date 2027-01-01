@@ -12,14 +12,23 @@ logger = logging.getLogger('base')
 class DDPM(BaseModel):
     def __init__(self, opt):
         super(DDPM, self).__init__(opt)
-        # define network and load pretrained models
-        self.netG = self.set_device(networks.define_G(opt))
+        path = opt['path'].get('resume_state')
+        state = None
+        if path:
+            path = os.fspath(path)
+            filename = path if path.endswith('.pth') else path + '_gen.pth'
+            state = torch.load(filename, map_location='cpu', weights_only=True)
+        self.netG = self.set_device(networks.define_G(opt, state))
         self.schedule_phase = None
 
-        # set loss and load resume state
-        self.set_loss()
-        self.set_new_noise_schedule(
-            opt['model']['beta_schedule']['train'], schedule_phase='train')
+        if opt['model']['which_model_G'] == 'ddpm':
+            network = self.netG.module if isinstance(self.netG, nn.DataParallel) else self.netG
+            network.set_loss(self.device)
+        phase = 'train' if opt['phase'] == 'train' else 'val'
+        schedule = dict(opt['model']['beta_schedule'][phase])
+        if state is not None and 'sigma' in state:
+            schedule['n_timestep'] = state['sigma'].numel()
+        self.set_new_noise_schedule(schedule, schedule_phase=phase)
         if self.opt['phase'] == 'train':
             self.netG.train()
             # find the parameters to optimize
@@ -39,7 +48,11 @@ class DDPM(BaseModel):
             self.optG = torch.optim.Adam(
                 optim_params, lr=opt['train']["optimizer"]["lr"])
             self.log_dict = OrderedDict()
-        self.load_network()
+        if state is not None:
+            network = self.netG.module if isinstance(self.netG, nn.DataParallel) else self.netG
+            network.load_state_dict(state, strict=not opt['model']['finetune_norm'])
+            if opt['phase'] == 'train' and not path.endswith('.pth'):
+                self.load_optimizer(path)
         self.print_network()
 
     def feed_data(self, data):
@@ -47,10 +60,12 @@ class DDPM(BaseModel):
 
     def optimize_parameters(self):
         self.optG.zero_grad()
-        l_pix = self.netG(self.data)
-        # need to average in multi-gpu
-        b, c, h, w = self.data['HR'].shape
-        l_pix = l_pix.sum()/int(b*c*h*w)
+        # Gather per-sample losses before reducing across devices.
+        values = self.netG(self.data)
+        if self.opt['model']['which_model_G'] == 'ddpm':
+            l_pix = values.sum() / self.data['HR'].numel()
+        else:
+            l_pix = values.mean()
         l_pix.backward()
         self.optG.step()
 
@@ -76,12 +91,6 @@ class DDPM(BaseModel):
             else:
                 self.SR = self.netG.sample(batch_size, continous)
         self.netG.train()
-
-    def set_loss(self):
-        if isinstance(self.netG, nn.DataParallel):
-            self.netG.module.set_loss(self.device)
-        else:
-            self.netG.set_loss(self.device)
 
     def set_new_noise_schedule(self, schedule_opt, schedule_phase='train'):
         if self.schedule_phase is None or self.schedule_phase != schedule_phase:
@@ -157,24 +166,8 @@ class DDPM(BaseModel):
         logger.info(
             'Saved model in [{:s}] ...'.format(gen_path))
 
-    def load_network(self):
-        load_path = self.opt['path']['resume_state']
-        if load_path is not None:
-            logger.info(
-                'Loading pretrained model for G [{:s}] ...'.format(load_path))
-            gen_path = '{}_gen.pth'.format(load_path)
-            opt_path = '{}_opt.pth'.format(load_path)
-            # gen
-            network = self.netG
-            if isinstance(self.netG, nn.DataParallel):
-                network = network.module
-            network.load_state_dict(torch.load(
-                gen_path), strict=(not self.opt['model']['finetune_norm']))
-            # network.load_state_dict(torch.load(
-            #     gen_path), strict=False)
-            if self.opt['phase'] == 'train':
-                # optimizer
-                opt = torch.load(opt_path)
-                self.optG.load_state_dict(opt['optimizer'])
-                self.begin_step = opt['iter']
-                self.begin_epoch = opt['epoch']
+    def load_optimizer(self, prefix):
+        state = torch.load(prefix + '_opt.pth', map_location='cpu', weights_only=True)
+        self.optG.load_state_dict(state['optimizer'])
+        self.begin_step = state['iter']
+        self.begin_epoch = state['epoch']

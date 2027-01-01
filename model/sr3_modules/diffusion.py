@@ -6,7 +6,7 @@ from inspect import isfunction
 from functools import partial
 import numpy as np
 from tqdm import tqdm
-import kornia
+from kornia.metrics import ssim
 
 # DDNM
 def color2gray(x):
@@ -128,13 +128,30 @@ def default(val, d):
     return d() if isfunction(d) else d
 
 
+def psf_loss(predicted_noise, noise, *, mse_weight=1.0, ssim_weight=1.0):
+    """Return one noise-domain fusion loss per sample, before batch reduction."""
+    if predicted_noise.shape != noise.shape or noise.ndim != 4:
+        raise ValueError("Expected matching NCHW noise tensors")
+    if min(noise.shape[-2:]) < 11:
+        raise ValueError("SSIM requires at least 11 pixels on each spatial axis")
+    with torch.autocast(device_type=noise.device.type, enabled=False):
+        prediction, target = predicted_noise.float(), noise.float()
+        mse = (prediction - target).square().mean(dim=(1, 2, 3))
+        # Use a common three-sigma offset for both noise fields, without clipping.
+        similarity = ssim(
+            prediction + 3.0, target + 3.0, window_size=11,
+            max_val=6.0, padding="valid",
+        ).mean(dim=(1, 2, 3))
+        return mse_weight * mse + ssim_weight * (1.0 - similarity)
+
+
 class GaussianDiffusion(nn.Module):
     def __init__(
         self,
         denoise_fn,
         image_size,
         channels=3,
-        loss_type='l1',
+        psf_weights=None,
         conditional=True,
         schedule_opt=None
     ):
@@ -142,20 +159,18 @@ class GaussianDiffusion(nn.Module):
         self.channels = channels
         self.image_size = image_size
         self.denoise_fn = denoise_fn
-        self.loss_type = loss_type
+        self.psf_weights = dict(psf_weights or {})
+        if not self.psf_weights.keys() <= {"mse_weight", "ssim_weight"}:
+            raise ValueError("Expected mse_weight and/or ssim_weight")
+        if any(not math.isfinite(w) or w < 0 for w in self.psf_weights.values()):
+            raise ValueError("PSF weights must be finite and nonnegative")
+        if all(self.psf_weights.get(k, 1) == 0 for k in ("mse_weight", "ssim_weight")):
+            raise ValueError("At least one PSF weight must be positive")
+        self.tmfa = nn.Identity()
         self.conditional = conditional
         if schedule_opt is not None:
             pass
             # self.set_new_noise_schedule(schedule_opt)
-
-    def set_loss(self, device):
-        self.ssim_loss =kornia.losses.SSIM(11, reduction='mean')
-        if self.loss_type == 'l1':
-            self.loss_func = nn.L1Loss(reduction='sum').to(device)
-        elif self.loss_type == 'l2':
-            self.loss_func = nn.MSELoss(reduction='sum').to(device)
-        else:
-            raise NotImplementedError()
 
     def set_new_noise_schedule(self, schedule_opt, device):
         '''
@@ -330,44 +345,20 @@ class GaussianDiffusion(nn.Module):
         )
 
     def p_losses(self, x_in, noise=None):
-        """
-        计算损失函数
-
-        参数：
-        x_in (dict): 输入的图像数据，包含'HR'键，值为高分辨率图像张量
-        noise (torch.Tensor, optional): 噪声张量，默认为None
-
-        返回：
-        loss (torch.Tensor): 损失张量
-        """
-
-        x_start = x_in['HR']  # 获取高分辨率图像
-        [b, c, h, w] = x_start.shape  # 获取图像张量的形状
-        t = np.random.randint(1, self.num_timesteps + 1)  # 随机选择时间步数
-        continuous_sqrt_alpha_cumprod = torch.FloatTensor(
-            np.random.uniform(
-                self.sqrt_alphas_cumprod_prev[t-1],
-                self.sqrt_alphas_cumprod_prev[t],
-                size=b
-            )
-        ).to(x_start.device)  # 生成连续的平方根累积乘积张量
-        continuous_sqrt_alpha_cumprod = continuous_sqrt_alpha_cumprod.view(
-            b, -1)  # 调整平方根累积乘积张量的形状
-
-        noise = default(noise, lambda: torch.randn_like(x_start))  # 随机生成噪声张量，若未提供噪声则默认为高斯噪声
-        x_noisy = self.q_sample(
-            x_start=x_start, continuous_sqrt_alpha_cumprod=continuous_sqrt_alpha_cumprod.view(-1, 1, 1, 1), noise=noise)  # 通过 q_sample 方法添加噪声到高分辨率图像上
-
-        if not self.conditional:  # 如果不是条件模式
-            x_recon = self.denoise_fn(x_noisy, continuous_sqrt_alpha_cumprod)  # 通过 denoise_fn 方法对添加噪声的图像进行去噪
-        else:  # 如果是条件模式
-            # x_recon = self.denoise_fn(
-            #     torch.cat([x_in['SR'], x_noisy], dim=1), continuous_sqrt_alpha_cumprod)  # 通过 denoise_fn 方法将 Super-Resolution (SR) 图像和添加噪声的图像进行拼接再进行去噪
-
-            x_recon = self.denoise_fn(
-                torch.cat([x_in['1_2_3_SR'], x_noisy], dim=1), continuous_sqrt_alpha_cumprod) # 通过 denoise_fn 方法将红外 (IR) 和可见光 (VI) 的 SR 图像和添加噪声的图像进行拼接再进行去噪
-        loss = self.loss_func(noise, x_recon) + self.ssim_loss(x_start, x_recon) # 计算损失值
-        return loss  # 返回损失值
+        target = x_in["HR"]
+        levels = torch.as_tensor(
+            self.sqrt_alphas_cumprod_prev, device=target.device, dtype=torch.float32
+        )
+        t = torch.randint(self.num_timesteps, (len(target), 1), device=target.device)
+        level = torch.lerp(levels[t], levels[t + 1], torch.rand_like(levels[t]))
+        if noise is None:
+            noise = torch.randn_like(target)
+        noisy = self.q_sample(target, level[:, :, None, None], noise)
+        if self.conditional:
+            condition = self.tmfa(x_in["1_2_3_SR"])
+            noisy = torch.cat((condition, noisy), dim=1)
+        predicted_noise = self.denoise_fn(noisy, level)
+        return psf_loss(predicted_noise, noise, **self.psf_weights)
 
     def forward(self, x, *args, **kwargs):
         return self.p_losses(x, *args, **kwargs)

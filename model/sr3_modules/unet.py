@@ -52,7 +52,7 @@ class FeatureWiseAffine(nn.Module):
 
 class Swish(nn.Module):
     def forward(self, x):
-        return x * torch.sigmoid(x)
+        return F.silu(x)
 
 
 class Upsample(nn.Module):
@@ -77,11 +77,25 @@ class Downsample(nn.Module):
 # building block modules
 
 
+class GroupNorm(nn.GroupNorm):
+    def forward(self, x):
+        if x.dtype != torch.bfloat16:
+            return super().forward(x)
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            return nn.functional.group_norm(
+                x,
+                self.num_groups,
+                self.weight.to(x.dtype),
+                self.bias.to(x.dtype),
+                self.eps,
+            )
+
+
 class Block(nn.Module):
     def __init__(self, dim, dim_out, groups=32, dropout=0):
         super().__init__()
         self.block = nn.Sequential(
-            nn.GroupNorm(groups, dim),
+            GroupNorm(groups, dim),
             Swish(),
             nn.Dropout(dropout) if dropout != 0 else nn.Identity(),
             nn.Conv2d(dim, dim_out, 3, padding=1)
@@ -116,7 +130,7 @@ class SelfAttention(nn.Module):
 
         self.n_head = n_head
 
-        self.norm = nn.GroupNorm(norm_groups, in_channel)
+        self.norm = GroupNorm(norm_groups, in_channel)
         self.qkv = nn.Conv2d(in_channel, in_channel * 3, 1, bias=False)
         self.out = nn.Conv2d(in_channel, in_channel, 1)
 
@@ -190,7 +204,8 @@ class UNet(nn.Module):
         res_blocks=3,
         dropout=0,
         with_noise_level_emb=True,
-        image_size=128
+        image_size=128,
+        fusion=False,
     ):
         super().__init__()
 
@@ -250,9 +265,12 @@ class UNet(nn.Module):
 
         self.ups = nn.ModuleList(ups)
 
-        self.final_conv = Block(pre_channel, default(out_channel, in_channel), groups=norm_groups)
+        self.final_conv = Block(
+            pre_channel, default(out_channel, in_channel), groups=1 if fusion else norm_groups
+        )
+        # For tri-modal fusion, attention runs before concatenating the noisy image.
+        self.SE_block = nn.Identity() if fusion else SE_block(in_channel, 4)
 
-        self.SE_block = SE_block(in_channel,4)
     def forward(self, x, time):
         t = self.noise_level_mlp(time) if exists(
             self.noise_level_mlp) else None

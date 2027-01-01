@@ -45,21 +45,21 @@ pip install -r requirement.txt
 
 ### Prepare Data
 
-Download the dataset on [Google Drive]()\|[Baidu Yun]()
 | Harvard Datasets                       | Platform                                     | 
 | -------------------------------------- | ------------------------------------------------------------ |
-| 128×128 -> 256×256  | [Google Drive]()\|[Baidu Yun](https://pan.baidu.com/s/1Uy26o4QxSOm4XuOCG32jiA?pwd=70wu) |  
-| 64×64 -> 256×256    | Coming soon |   
-| 32×32 -> 256×256    | Coming soon | 
+| 128×128 -> 256×256  | [Baidu Yun](https://pan.baidu.com/s/1YA5cV46kz6THEHhk1es5LA?pwd=7sym) |
+| 64×64 -> 256×256    | [Baidu Yun](https://pan.baidu.com/s/1TcNA9aMYDc2n-vdZ-8H6nQ?pwd=vz8w) |
+| 32×32 -> 256×256    | [Baidu Yun](https://pan.baidu.com/s/1oeZtoFjsbeS7oYWrrlVZ3A?pwd=ys8q) |
 
 ### Testing
 
 **1. Pre-trained models**
+
 | Tasks                             | Platform                                     | 
 | -------------------------------------- | ------------------------------------------------------------ |
-| 128×128 -> 256×256 on Harvard Datasets | [Google Drive]()\|[Baidu Yun](https://pan.baidu.com/s/1jdCBgvFuWCB6pmg2tym_Iw?pwd=00o6) |  
-| 64×64 -> 256×256 on Harvard Datasets   | Coming soon |   
-| 32×32 -> 256×256 on Harvard Datasets   | Coming soon | 
+| 128×128 -> 256×256 on Harvard Datasets | [Baidu Yun](https://pan.baidu.com/s/1g9wUY6PvfyVKR2Bp8ckM9w?pwd=5mk2) |
+| 64×64 -> 256×256 on Harvard Datasets   | [Baidu Yun](https://pan.baidu.com/s/1t0ucAAJAA8fhwUnau1X_UQ?pwd=62et) |
+| 32×32 -> 256×256 on Harvard Datasets   | [Baidu Yun](https://pan.baidu.com/s/1geSDiFSOIkd0_kFWrhyLJQ?pwd=nh6u) |
 
 ```python
 # Download the pretrained model and edit [sr|sample]_[ddpm|sr3]_[resolution option].json about "resume_state":

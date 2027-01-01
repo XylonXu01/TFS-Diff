@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from io import BytesIO
 import lmdb
 from PIL import Image
@@ -5,6 +7,36 @@ import torch
 from torch.utils.data import Dataset
 import random
 import data.util as Util
+
+
+def _partition_paths(dataset, dataroot, split):
+    """Align all modalities by sample ID and honor an optional split manifest."""
+    fields = ["First_sr_path", "Second_sr_path", "Third_sr_path", "hr_path"]
+    if dataset.need_LR:
+        fields.extend(["First_lr_path", "Second_lr_path", "Third_lr_path"])
+
+    manifest = Path(dataroot) / "splits.json"
+    if not manifest.is_file():
+        return  # Existing datasets can use separate directories for each split.
+    parts = json.loads(manifest.read_text(encoding="utf-8"))
+    if set(parts) != {"train", "val", "test"} or split not in parts:
+        raise ValueError("Expected train, val and test partitions")
+    ids = set()
+    for name, members in parts.items():
+        if not isinstance(members, list) or not members or not all(
+            isinstance(item, str) and item for item in members
+        ):
+            raise ValueError(f"Invalid sample list in {name}")
+        if len(set(members)) != len(members) or ids.intersection(members):
+            raise ValueError(f"Duplicate or overlapping sample IDs in {name}")
+        ids.update(members)
+
+    for field in fields:
+        paths = getattr(dataset, field)
+        index = {Path(path).stem: path for path in paths}
+        if len(index) != len(paths) or index.keys() != ids:
+            raise ValueError(f"Unpaired or unassigned files in {field}")
+        setattr(dataset, field, [index[key] for key in parts[split]])
 
 
 class LRHRDataset(Dataset):
@@ -51,6 +83,7 @@ class LRHRDataset(Dataset):
                 self.Third_lr_path = Util.get_paths_from_images(
                     '{}/3_lr_{}'.format(dataroot, l_resolution))
                 
+            _partition_paths(self, dataroot, split)
             self.dataset_len = len(self.hr_path)
 
             if self.data_len <= 0:
