@@ -1,5 +1,5 @@
 {
-    "name": "Tri_Medical_FS_16_256",
+    "name": "TFS-Diff",
     "phase": "train", // train or val
     "gpu_ids": [
         2,3
@@ -9,8 +9,7 @@
         "tb_logger": "tb_logger",
         "results": "results",
         "checkpoint": "checkpoint",
-        "resume_state": "/home/xys/MICCAI2024/VIS-IR-Super-Resolution-via-Iterative-Refinement/experiments/Tri_Medical_FS_16_256_240829_100927/checkpoint/I130000_E32500"
-        // "resume_state": "experiments/sr_ffhq_210806_204158/checkpoint/I640000_E37" //pretrain model or training state
+        "resume_state": null
     },
     "datasets": {
         "train": {
@@ -36,7 +35,7 @@
         }
     },
     "model": {
-        "which_model_G": "sr3", // use the ddpm or sr3 network structure
+        "backbone": "sr3",
         "finetune_norm": false,
         "unet": {
             "in_channel": 12,
@@ -93,6 +92,6 @@
         }
     },
     "wandb": {
-        "project": "Tri_Medical_FS"
+        "project": "TFS-Diff"
     }
 }

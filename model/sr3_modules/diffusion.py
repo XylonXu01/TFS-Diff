@@ -31,21 +31,21 @@ def PatchUpsample(x, scale):
     return x.permute(0,1,2,4,3,5).contiguous().view(n,c,h*scale,w*scale)
 
 # Implementation of A and its pseudo-inverse Ap    
-IR_mode = "super resolution"
+restoration_mode = "super resolution"
 scale = 8
-if IR_mode=="colorization":
+if restoration_mode == "colorization":
     A = color2gray
     Ap = gray2color
     
-elif IR_mode=="inpainting":
+elif restoration_mode == "inpainting":
     A = lambda z: z*mask
     Ap = A
       
-elif IR_mode=="super resolution":
+elif restoration_mode == "super resolution":
     A = torch.nn.AdaptiveAvgPool2d((128//scale,128//scale))
     Ap = lambda z: PatchUpsample(z, scale)
 
-elif IR_mode=="old photo restoration":
+elif restoration_mode == "old photo restoration":
     A1 = lambda z: z*mask
     A1p = A1
     

@@ -12,13 +12,13 @@ In clinical practice, tri-modal medical image fusion, compared to the existing d
 ## Framework
 
 <div align="center">
-  <img width="100%" alt="TFSDiff" src="./TFSDiff.png">
+  <img width="100%" alt="TFS-Diff" src="./TFSDiff.png">
 </div>
 
 ## Image Fusion Example
 
 <div align="center">
-  <img width="100%" alt="TFSDiff" src="./Compare_Result.png">
+  <img width="100%" alt="TFS-Diff" src="./Compare_Result.png">
 </div>
 
 ## 🎓 Citation
@@ -62,21 +62,21 @@ pip install -r requirement.txt
 | 32×32 -> 256×256 on Harvard Datasets   | [Baidu Yun](https://pan.baidu.com/s/1geSDiFSOIkd0_kFWrhyLJQ?pwd=nh6u) |
 
 ```python
-# Download the pretrained model and edit [sr|sample]_[ddpm|sr3]_[resolution option].json about "resume_state":
+# Set the TFS-Diff weights path in config/fusion_medical_sr3_128_256.json
 "resume_state": [checkpoint path]
 ```
 
 ```python
-# run the script
-python infer.py -c [config file]
+# Run TFS-Diff with the matching unpacked dataset
+python infer.py -c config/fusion_medical_sr3_128_256.json --data [dataset directory]
 ```
 
 ### Training
 
 ```python
-# Use sr.py and sample.py to train the super resolution task and unconditional generation task, respectively.
+# Train TFS-Diff with sr.py
 # Edit json files to adjust network structure and hyperparameters
-python sr.py -p train -c config/sr_sr3.json
+python sr.py -p train -c config/fusion_medical_sr3_128_256.json
 ```
 
 ## Acknowledgements

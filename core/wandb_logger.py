@@ -25,21 +25,15 @@ class WandbLogger:
 
         self.config = self._wandb.config
 
-        if self.config.get('log_eval', None):
-            self.eval_table = self._wandb.Table(columns=['fake_image', 
-                                                         'sr_image', 
-                                                         'hr_image',
-                                                         'psnr',
-                                                         'ssim'])
-        else:
-            self.eval_table = None
-
-        if self.config.get('log_infer', None):
-            self.infer_table = self._wandb.Table(columns=['fake_image', 
-                                                         'sr_image', 
-                                                         'hr_image'])
-        else:
-            self.infer_table = None
+        image_columns = [
+            'img1', 'img2', 'img3', 'fused_image', 'reference_image'
+        ]
+        self.eval_table = None
+        self.infer_table = None
+        if self.config.get('log_eval'):
+            self.eval_table = self._wandb.Table(columns=image_columns + ['psnr', 'ssim'])
+        if self.config.get('log_infer'):
+            self.infer_table = self._wandb.Table(columns=image_columns)
 
     def log_metrics(self, metrics, commit=True): 
         """
@@ -87,24 +81,14 @@ class WandbLogger:
         model_artifact.add_file(opt_path)
         self._wandb.log_artifact(model_artifact, aliases=["latest"])
 
-    def log_eval_data(self, fake_img, sr_img, hr_img, psnr=None, ssim=None):
-        """
-        Add data row-wise to the initialized table.
-        """
+    def log_eval_data(self, img1, img2, img3, fused_image, reference_image, psnr=None, ssim=None):
+        """Log the three modalities alongside the fused image and reference."""
+        images = [img1, img2, img3, fused_image, reference_image]
+        row = [self._wandb.Image(image) for image in images]
         if psnr is not None and ssim is not None:
-            self.eval_table.add_data(
-                self._wandb.Image(fake_img),
-                self._wandb.Image(sr_img),
-                self._wandb.Image(hr_img),
-                psnr,
-                ssim
-            )
+            self.eval_table.add_data(*row, psnr, ssim)
         else:
-            self.infer_table.add_data(
-                self._wandb.Image(fake_img),
-                self._wandb.Image(sr_img),
-                self._wandb.Image(hr_img)
-            )
+            self.infer_table.add_data(*row)
 
     def log_eval_table(self, commit=False):
         """

@@ -79,52 +79,60 @@ def init_weights(net, init_type='kaiming', scale=1, std=0.02):
 ####################
 
 
-# Generator
-def define_G(opt, state=None):
-    model_opt = opt['model']
-    if model_opt['which_model_G'] == 'ddpm':
+def backbone_name(model_config):
+    """Read the backbone setting from new and legacy configurations."""
+    return model_config.get("backbone", model_config.get("which_model_G", "sr3"))
+
+
+def build_network(opt, state=None):
+    model_config = opt["model"]
+    backbone = backbone_name(model_config)
+    if backbone == 'ddpm':
         from .ddpm_modules import diffusion, unet
         unet_kwargs = {}
         loss_kwargs = {'loss_type': 'l1'}
         diffusion_cls = diffusion.GaussianDiffusion
-    elif model_opt['which_model_G'] == 'sr3':
+    elif backbone == 'sr3':
         from .sr3_modules import diffusion, unet
         from .sr3_modules.fusion import FusionDiffusion
         if state is None:
-            fusion = (model_opt['unet']['in_channel'] == 12
-                      and model_opt['diffusion']['conditional'])
+            fusion = (model_config['unet']['in_channel'] == 12
+                      and model_config['diffusion']['conditional'])
         else:
             fusion = 'tmfa.weights.2.weight' in state
         unet_kwargs = {'fusion': fusion}
-        loss_kwargs = {'psf_weights': model_opt.get('psf_weights')}
+        loss_kwargs = {'psf_weights': model_config.get('psf_weights')}
         diffusion_cls = FusionDiffusion if fusion else diffusion.GaussianDiffusion
     else:
-        raise ValueError("Unsupported generator")
+        raise ValueError("Unsupported diffusion backbone")
 
-    model = unet.UNet(
-        in_channel=model_opt['unet']['in_channel'],
-        out_channel=model_opt['unet']['out_channel'],
-        norm_groups=model_opt['unet'].get('norm_groups') or 32,
-        inner_channel=model_opt['unet']['inner_channel'],
-        channel_mults=model_opt['unet']['channel_multiplier'],
-        attn_res=model_opt['unet']['attn_res'],
-        res_blocks=model_opt['unet']['res_blocks'],
-        dropout=model_opt['unet']['dropout'],
-        image_size=model_opt['diffusion']['image_size'],
+    denoiser = unet.UNet(
+        in_channel=model_config['unet']['in_channel'],
+        out_channel=model_config['unet']['out_channel'],
+        norm_groups=model_config['unet'].get('norm_groups') or 32,
+        inner_channel=model_config['unet']['inner_channel'],
+        channel_mults=model_config['unet']['channel_multiplier'],
+        attn_res=model_config['unet']['attn_res'],
+        res_blocks=model_config['unet']['res_blocks'],
+        dropout=model_config['unet']['dropout'],
+        image_size=model_config['diffusion']['image_size'],
         **unet_kwargs,
     )
-    netG = diffusion_cls(
-        model,
-        image_size=model_opt['diffusion']['image_size'],
-        channels=model_opt['diffusion']['channels'],
-        conditional=model_opt['diffusion']['conditional'],
-        schedule_opt=model_opt['beta_schedule']['train'],
+    network = diffusion_cls(
+        denoiser,
+        image_size=model_config['diffusion']['image_size'],
+        channels=model_config['diffusion']['channels'],
+        conditional=model_config['diffusion']['conditional'],
+        schedule_opt=model_config['beta_schedule']['train'],
         **loss_kwargs,
     )
     if opt['phase'] == 'train' and state is None:
-        # init_weights(netG, init_type='kaiming', scale=0.1)
-        init_weights(netG, init_type='orthogonal')
+        init_weights(network, init_type='orthogonal')
     if opt['gpu_ids'] and opt['distributed']:
         assert torch.cuda.is_available()
-        netG = nn.DataParallel(netG)
-    return netG
+        network = nn.DataParallel(network)
+    return network
+
+
+# Compatibility with the previous factory name.
+define_G = build_network

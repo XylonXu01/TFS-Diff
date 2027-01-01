@@ -161,9 +161,9 @@ def prepare(img_path, out_path, n_worker, sizes=(16, 128), resample=Image.BICUBI
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--path', '-p', type=str,
-                        default='/home/xys/MICCAI2024/Medical_Dataset4/3')
+                        default='datasets/source/3')
     parser.add_argument('--out', '-o', type=str,
-                        default='/home/xys/MICCAI2024/VIS-IR-Super-Resolution-via-Iterative-Refinement/dataset/3')
+                        default='datasets/TFS-Diff/3')
 
     parser.add_argument('--size', type=str, default='64,256')
     parser.add_argument('--n_worker', type=int, default=16)

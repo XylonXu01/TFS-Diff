@@ -1,41 +1,45 @@
+"""Evaluate paired TFS-Diff outputs and reference images."""
+
 import argparse
-import core.metrics as Metrics
-from PIL import Image
+from pathlib import Path
+
 import numpy as np
-import glob
+from PIL import Image
+
+from core import metrics
+
+
+def paired_outputs(directory):
+    references = {p.name[:-7]: p for p in directory.glob("*_hr.png")}
+    predictions = {p.name[:-7]: p for p in directory.glob("*_sr.png")}
+    if references.keys() != predictions.keys():
+        unmatched = sorted(references.keys() ^ predictions.keys())
+        raise ValueError(f"Missing reference or fused image for {unmatched}")
+    if not references:
+        raise ValueError(f"No paired images in {directory}")
+    for sample_id in sorted(references):
+        yield predictions[sample_id], references[sample_id]
+
+
+def evaluate(directory):
+    scores = []
+    for index, (fused_path, reference_path) in enumerate(paired_outputs(directory), start=1):
+        with Image.open(fused_path) as image:
+            fused_image = np.array(image)
+        with Image.open(reference_path) as image:
+            reference_image = np.array(image)
+        psnr = metrics.calculate_psnr(fused_image, reference_image)
+        ssim = metrics.calculate_ssim(fused_image, reference_image)
+        scores.append((psnr, ssim))
+        if index % 20 == 0:
+            print(f"Image {index}, PSNR {psnr:.4f}, SSIM {ssim:.4f}")
+    return np.mean(scores, axis=0)
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument('-p', '--path', type=str,
-                        default='experiments/basic_sr_ffhq_210809_142238/results')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-p", "--path", type=Path, default=Path("."))
     args = parser.parse_args()
-    real_names = list(glob.glob('{}/*_hr.png'.format(args.path)))
-    fake_names = list(glob.glob('{}/*_sr.png'.format(args.path)))
-
-    real_names.sort()
-    fake_names.sort()
-
-    avg_psnr = 0.0
-    avg_ssim = 0.0
-    idx = 0
-    for rname, fname in zip(real_names, fake_names):
-        idx += 1
-        ridx = rname.rsplit("_hr")[0]
-        fidx = rname.rsplit("_sr")[0]
-        assert ridx == fidx, 'Image ridx:{ridx}!=fidx:{fidx}'.format(
-            ridx, fidx)
-
-        hr_img = np.array(Image.open(rname))
-        sr_img = np.array(Image.open(fname))
-        psnr = Metrics.calculate_psnr(sr_img, hr_img)
-        ssim = Metrics.calculate_ssim(sr_img, hr_img)
-        avg_psnr += psnr
-        avg_ssim += ssim
-        if idx % 20 == 0:
-            print('Image:{}, PSNR:{:.4f}, SSIM:{:.4f}'.format(idx, psnr, ssim))
-
-    avg_psnr = avg_psnr / idx
-    avg_ssim = avg_ssim / idx
-
-    # log
-    print('# Validation # PSNR: {:.4e}'.format(avg_psnr))
-    print('# Validation # SSIM: {:.4e}'.format(avg_ssim))
+    mean_psnr, mean_ssim = evaluate(args.path)
+    print(f"# Validation # PSNR: {mean_psnr:.4e}")
+    print(f"# Validation # SSIM: {mean_ssim:.4e}")

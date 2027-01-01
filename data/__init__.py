@@ -1,6 +1,5 @@
 '''create dataset and dataloader'''
 import logging
-from re import split
 import torch.utils.data
 
 
@@ -24,15 +23,16 @@ def create_dataloader(dataset, dataset_opt, phase):
 def create_dataset(dataset_opt, phase):
     '''create dataset'''
     mode = dataset_opt['mode']
-    from data.LRHR_Fusion_dataset import LRHRDataset as D
-    dataset = D(dataroot=dataset_opt['dataroot'],
-                datatype=dataset_opt['datatype'],
-                l_resolution=dataset_opt['l_resolution'],
-                r_resolution=dataset_opt['r_resolution'],
-                split=phase,
-                data_len=dataset_opt['data_len'],
-                need_LR=(mode == 'LRHR')
-                )
+    from data.LRHR_Fusion_dataset import FusionDataset
+    dataset = FusionDataset(
+        dataroot=dataset_opt['dataroot'],
+        datatype=dataset_opt['datatype'],
+        l_resolution=dataset_opt['l_resolution'],
+        r_resolution=dataset_opt['r_resolution'],
+        split=phase,
+        data_len=dataset_opt['data_len'],
+        need_LR=(mode == 'LRHR'),
+    )
     logger = logging.getLogger('base')
     logger.info('Dataset [{:s} - {:s}] is created.'.format(dataset.__class__.__name__,
                                                            dataset_opt['name']))
